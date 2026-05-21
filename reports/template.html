@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>API Load Test Report</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f7fa; color: #333; }
+  .container { max-width: 1200px; margin: 0 auto; padding: 24px; }
+  .header { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); border-radius: 12px; padding: 32px; color: white; margin-bottom: 24px; }
+  .header h1 { font-size: 28px; font-weight: 700; margin-bottom: 8px; }
+  .header .subtitle { opacity: 0.9; font-size: 14px; }
+  .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 24px; }
+  .info-card { background: white; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  .info-card .label { font-size: 12px; color: #888; text-transform: uppercase; letter-spacing: 0.5px; }
+  .info-card .value { font-size: 24px; font-weight: 700; margin-top: 4px; }
+
+  .alert-banner { background: #ffebee; border-left: 4px solid #f44336; border-radius: 8px; padding: 16px; margin-bottom: 24px; display: none; }
+  .alert-banner.show { display: block; }
+  .alert-banner .alert-title { color: #c62828; font-weight: 700; font-size: 16px; margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
+  .alert-banner .alert-item { color: #d32f2f; font-size: 14px; margin-bottom: 4px; }
+  .alert-banner .alert-item:last-child { margin-bottom: 0; }
+
+  .metric-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 24px; }
+  .metric-card { background: white; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); text-align: center; position: relative; overflow: hidden; }
+  .metric-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 4px; }
+  .metric-card.pass::before { background: #4CAF50; }
+  .metric-card.fail::before { background: #f44336; }
+  .metric-card .metric-label { font-size: 13px; color: #888; margin-bottom: 8px; }
+  .metric-card .metric-value { font-size: 32px; font-weight: 700; }
+  .metric-card .metric-unit { font-size: 12px; color: #aaa; }
+  .metric-card .metric-threshold { font-size: 12px; color: #888; margin-top: 4px; }
+  .metric-card .metric-threshold.fail { color: #f44336; font-weight: 600; }
+
+  .section { margin-bottom: 32px; }
+  .section-title { font-size: 20px; font-weight: 700; margin-bottom: 16px; padding-bottom: 8px; border-bottom: 2px solid #667eea; color: #333; }
+
+  .chart-container { background: white; border-radius: 10px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 16px; }
+  .chart-container img { width: 100%; height: auto; border-radius: 6px; }
+  .chart-container .no-data { text-align: center; color: #aaa; padding: 40px; font-size: 14px; }
+
+  table { width: 100%; border-collapse: collapse; background: white; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+  thead { background: #f8f9fa; }
+  th { padding: 12px 16px; text-align: left; font-weight: 600; font-size: 13px; color: #555; border-bottom: 1px solid #eee; white-space: nowrap; }
+  td { padding: 12px 16px; font-size: 14px; border-bottom: 1px solid #f0f0f0; }
+  tr:hover { background: #fafafa; }
+  .td-right { text-align: right; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; }
+  .badge-ok { background: #e8f5e9; color: #2e7d32; }
+  .badge-warn { background: #fff3e0; color: #ef6c00; }
+  .badge-fail { background: #ffebee; color: #c62828; }
+
+  .footer { text-align: center; color: #aaa; font-size: 12px; padding: 20px 0; }
+</style>
+</head>
+<body>
+<div class="container">
+  <!-- Header -->
+  <div class="header">
+    <h1>🚀 API Load Test Report</h1>
+    <div class="subtitle">Generated at {{ timestamp }} | Target: {{ host }}</div>
+  </div>
+
+  <!-- Test Info -->
+  <div class="info-grid">
+    <div class="info-card">
+      <div class="label">Concurrent Users</div>
+      <div class="value">{{ users }}</div>
+    </div>
+    <div class="info-card">
+      <div class="label">Spawn Rate (users/s)</div>
+      <div class="value">{{ spawn_rate }}</div>
+    </div>
+    <div class="info-card">
+      <div class="label">Duration</div>
+      <div class="value">{{ duration }}</div>
+    </div>
+    <div class="info-card">
+      <div class="label">Actual Duration</div>
+      <div class="value">{{ duration_s }}s</div>
+    </div>
+  </div>
+
+  <!-- Alert Banner -->
+  {% if failed_count > 0 %}
+  <div class="alert-banner show">
+    <div class="alert-title">⚠️ {{ failed_count }} Threshold(s) Exceeded!</div>
+    {% for alert in alerts if not alert.passed %}
+    <div class="alert-item">❌ <strong>{{ alert.metric }}:</strong> {{ '%.2f' % alert.actual }} (threshold: {{ '%.2f' % alert.threshold }})</div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="alert-banner">
+    <div class="alert-title">✅ All thresholds passed!</div>
+  </div>
+  {% endif %}
+
+  <!-- Aggregate Metrics -->
+  <div class="section">
+    <div class="section-title">📊 Aggregate Metrics</div>
+    {% set agg = aggregate if aggregate else {} %}
+    <div class="metric-cards">
+      <div class="metric-card {% if agg.p99_ms and agg.p99_ms > 2000 %}fail{% else %}pass{% endif %}">
+        <div class="metric-label">P99 Latency</div>
+        <div class="metric-value" style="{% if agg.p99_ms and agg.p99_ms > 2000 %}color:#f44336{% else %}color:#4CAF50{% endif %}">{{ '%.1f' % agg.p99_ms if agg.p99_ms else 'N/A' }}</div>
+        <div class="metric-unit">ms</div>
+        <div class="metric-threshold {% if agg.p99_ms and agg.p99_ms > 2000 %}fail{% endif %}">Threshold: ≤ 2000ms</div>
+      </div>
+      <div class="metric-card {% if agg.p90_ms and agg.p90_ms > 1000 %}fail{% else %}pass{% endif %}">
+        <div class="metric-label">P90 Latency</div>
+        <div class="metric-value" style="{% if agg.p90_ms and agg.p90_ms > 1000 %}color:#f44336{% else %}color:#FF9800{% endif %}">{{ '%.1f' % agg.p90_ms if agg.p90_ms else 'N/A' }}</div>
+        <div class="metric-unit">ms</div>
+        <div class="metric-threshold {% if agg.p90_ms and agg.p90_ms > 1000 %}fail{% endif %}">Threshold: ≤ 1000ms</div>
+      </div>
+      <div class="metric-card {% if agg.p50_ms and agg.p50_ms > 500 %}fail{% else %}pass{% endif %}">
+        <div class="metric-label">P50 Latency</div>
+        <div class="metric-value" style="{% if agg.p50_ms and agg.p50_ms > 500 %}color:#f44336{% else %}color:#4CAF50{% endif %}">{{ '%.1f' % agg.p50_ms if agg.p50_ms else 'N/A' }}</div>
+        <div class="metric-unit">ms</div>
+      </div>
+      <div class="metric-card {% if agg.rps and agg.rps < 5 %}fail{% else %}pass{% endif %}">
+        <div class="metric-label">RPS</div>
+        <div class="metric-value" style="{% if agg.rps and agg.rps < 5 %}color:#f44336{% else %}color:#2196F3{% endif %}">{{ '%.1f' % agg.rps if agg.rps else 'N/A' }}</div>
+        <div class="metric-unit">req/s</div>
+        <div class="metric-threshold {% if agg.rps and agg.rps < 5 %}fail{% endif %}">Threshold: ≥ 5</div>
+      </div>
+      <div class="metric-card {% if agg.error_rate_pct and agg.error_rate_pct > 1.0 %}fail{% else %}pass{% endif %}">
+        <div class="metric-label">Error Rate</div>
+        <div class="metric-value" style="{% if agg.error_rate_pct and agg.error_rate_pct > 1.0 %}color:#f44336{% else %}color:#4CAF50{% endif %}">{{ '%.2f' % agg.error_rate_pct if agg.error_rate_pct else '0.00' }}</div>
+        <div class="metric-unit">%</div>
+        <div class="metric-threshold {% if agg.error_rate_pct and agg.error_rate_pct > 1.0 %}fail{% endif %}">Threshold: ≤ 1.0%</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Trend Charts -->
+  <div class="section">
+    <div class="section-title">📈 Trend Charts</div>
+    <div class="chart-container">
+      <div style="font-weight:600;font-size:16px;margin-bottom:8px;color:#333;">Requests Per Second</div>
+      {% if rps_img %}
+      <img src="{{ rps_img }}" alt="RPS Trend" />
+      {% else %}
+      <div class="no-data">No trend data available</div>
+      {% endif %}
+    </div>
+    <div class="chart-container">
+      <div style="font-weight:600;font-size:16px;margin-bottom:8px;color:#333;">Latency Percentiles (P50 / P90 / P99)</div>
+      {% if latency_img %}
+      <img src="{{ latency_img }}" alt="Latency Trend" />
+      {% else %}
+      <div class="no-data">No trend data available</div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Endpoint Details -->
+  <div class="section">
+    <div class="section-title">📋 Endpoint Details</div>
+    <table>
+      <thead>
+        <tr>
+          <th>Endpoint</th>
+          <th class="td-right">Requests</th>
+          <th class="td-right">Failures</th>
+          <th class="td-right">Error Rate</th>
+          <th class="td-right">RPS</th>
+          <th class="td-right">Avg (ms)</th>
+          <th class="td-right">Min (ms)</th>
+          <th class="td-right">P50 (ms)</th>
+          <th class="td-right">P90 (ms)</th>
+          <th class="td-right">P99 (ms)</th>
+          <th class="td-right">Max (ms)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for name, s in summary.items() %}
+        <tr>
+          <td><code>{{ name }}</code></td>
+          <td class="td-right">{{ s.request_count }}</td>
+          <td class="td-right">{{ s.error_count }}</td>
+          <td class="td-right"><span class="badge {% if s.error_rate_pct > 0 %}badge-fail{% else %}badge-ok{% endif %}">{{ '%.2f' % s.error_rate_pct }}%</span></td>
+          <td class="td-right">{{ '%.2f' % s.rps }}</td>
+          <td class="td-right">{{ '%.1f' % s.avg_ms }}</td>
+          <td class="td-right">{{ '%.1f' % s.min_ms }}</td>
+          <td class="td-right">{{ '%.1f' % s.p50_ms }}</td>
+          <td class="td-right">{{ '%.1f' % s.p90_ms }}</td>
+          <td class="td-right">{{ '%.1f' % s.p99_ms }}</td>
+          <td class="td-right">{{ '%.1f' % s.max_ms }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="footer">
+    Generated by api-load-tester • Powered by Locust + Pandas + Matplotlib + Jinja2
+  </div>
+</div>
+</body>
+</html>
